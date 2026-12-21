@@ -1,42 +1,112 @@
-name: Push timestamp tag
+name: Build and release timestamped tag
 
-# 每次 main 分支有新提交时，自动创建一个以时间戳命名的 tag 并推送到远程
-# 也支持在 Actions 页面手动触发
+# 每次 main 分支有新提交（或手动触发）时：
+#   1. 生成时间戳 tag 并推送
+#   2. 编译 release APK
+#   3. 创建 GitHub Release，把 APK 作为附件上传到该 tag
 on:
   push:
     branches:
       - main
   workflow_dispatch:
 
-# 推送 tag 需要 contents 写权限
 permissions:
   contents: write
 
 jobs:
-  push-tag:
+  build-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Create and push tag
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform and build-tools
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Generate and push timestamp tag
+        id: tag
         shell: bash
         run: |
           set -euo pipefail
-
-          # 北京时间，格式：年月日-时分秒，例如 v20261221-222007
+          # 北京时间，格式：v年月日-时分秒，例如 v20261222-001106
           STAMP="$(TZ=Asia/Shanghai date +'%Y%m%d-%H%M%S')"
           TAG="v${STAMP}"
-
-          # 同一秒内多次触发时避免 tag 重名
-          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
-            TAG="${TAG}-$(git rev-parse --short HEAD)"
+          # 同一秒内多次触发时追加短 SHA，避免重名
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
+            TAG="${TAG}-${GITHUB_SHA::7}"
           fi
-
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag "$TAG"
           git push origin "refs/tags/${TAG}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-          echo "Pushed tag: $TAG"
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Build and sign release APK
+        id: apk
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.tag.outputs.tag }}"
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+          OUT="huazi-root-${TAG}.apk"
+
+          gradle assembleRelease --no-daemon --stacktrace
+
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            # 用 Secrets 中的 keystore 对 CI 编译产物签名
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/huazi.jks"
+            APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+            "$APKSIGNER" sign \
+              --ks "$RUNNER_TEMP/huazi.jks" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass "pass:$KEYSTORE_PASSWORD" \
+              --key-pass "pass:$KEY_PASSWORD" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "$OUT" "$UNSIGNED"
+            echo "mode=CI 编译并用 Secrets 签名" >> "$GITHUB_OUTPUT"
+          else
+            # 未配置签名 Secrets：回退上传仓库内已有的签名 APK
+            cp releases/huazi-root-NOH-AN00-v2.1.apk "$OUT"
+            echo "mode=未配置签名 Secrets，上传仓库内已有签名 APK" >> "$GITHUB_OUTPUT"
+            echo "::warning::未配置签名 Secrets，已回退上传仓库内预编译的签名 APK。如需发布 CI 新编译包，请配置 KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD。"
+          fi
+
+          echo "path=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release and upload APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.tag.outputs.tag }}"
+          APK="${{ steps.apk.outputs.path }}"
+          NOTES="Auto build from ${GITHUB_SHA::7} - ${{ steps.apk.outputs.mode }}"
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --notes "$NOTES" \
+            "$APK"
+          echo "Released $TAG with $APK"
