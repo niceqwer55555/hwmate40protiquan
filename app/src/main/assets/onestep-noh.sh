@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# NOH-AN01 设备侧一键提权流程（由「华子提权」App 通过 Shizuku shell 触发）
+# NOH-AN00 设备侧一键提权流程（由「华子提权」App 通过 Shizuku shell 触发）
 #
 # 说明：本脚本只做流程编排，调用的 exploit / su / Magisk 二进制与
 # live_setup_noh.sh 均来自用户提供的原始素材包，未做修改。
@@ -9,7 +9,7 @@ LOG=$TMP/onestep.log
 : > "$LOG"
 say(){ echo "$*" | tee -a "$LOG"; }
 
-say "===== NOH-AN01 一键提权 (设备侧 / Shizuku) ====="
+say "===== NOH-AN00 一键提权 (设备侧 / Shizuku) ====="
 say "[*] uid=$(id -u) selinux=$(getenforce) model=$(getprop ro.product.model)"
 
 # 0) 已有 root？

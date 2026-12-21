@@ -15,7 +15,7 @@ case "$mode" in
   *) die "usage: $0 [prepare-only|activate|allow-shell|status|all]" ;;
 esac
 
-MODEL=NOH-AN01
+MODEL=NOH-AN00
 BUILD=104.2.0.196C00
 CONFIG_SHA=6903ecdbaae2dfcb525ca1158313c0e8c55589420389f4b897349975a51bf0f5
 APK_SHA=e0d32d2123532860f97123d927b1bb86c4e08e6fd8a48bfc6b5bee0afae9ebd5
