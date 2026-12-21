@@ -1,0 +1,42 @@
+name: Push timestamp tag
+
+# 每次 main 分支有新提交时，自动创建一个以时间戳命名的 tag 并推送到远程
+# 也支持在 Actions 页面手动触发
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# 推送 tag 需要 contents 写权限
+permissions:
+  contents: write
+
+jobs:
+  push-tag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create and push tag
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 北京时间，格式：年月日-时分秒，例如 v20261221-222007
+          STAMP="$(TZ=Asia/Shanghai date +'%Y%m%d-%H%M%S')"
+          TAG="v${STAMP}"
+
+          # 同一秒内多次触发时避免 tag 重名
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            TAG="${TAG}-$(git rev-parse --short HEAD)"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag "$TAG"
+          git push origin "refs/tags/${TAG}"
+
+          echo "Pushed tag: $TAG"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
